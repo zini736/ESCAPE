@@ -114,4 +114,29 @@ public class PlayerHealth : MonoBehaviour
 
         Debug.Log("Ö÷½ÇËÀÍö£¡ÓÎÏ·½áÊø£¡");
     }
+#if UNITY_EDITOR
+    // Debug display only. Gameplay uses hitCount directly.
+    internal const int DebugMaxHealth = 2;
+    internal int DebugCurrentHealth => Mathf.Max(0, DebugMaxHealth - hitCount);
+#endif
 }
+
+#if UNITY_EDITOR
+[UnityEditor.CustomEditor(typeof(PlayerHealth))]
+internal sealed class PlayerHealthInspector : UnityEditor.Editor
+{
+    public override bool RequiresConstantRepaint() => Application.isPlaying;
+
+    public override void OnInspectorGUI()
+    {
+        DrawDefaultInspector();
+        var health = (PlayerHealth)target;
+        UnityEditor.EditorGUILayout.LabelField("Health (Debug)", UnityEditor.EditorStyles.boldLabel);
+        using (new UnityEditor.EditorGUI.DisabledScope(true))
+        {
+            UnityEditor.EditorGUILayout.IntField("Current Health", health.DebugCurrentHealth);
+            UnityEditor.EditorGUILayout.IntField("Max Health", PlayerHealth.DebugMaxHealth);
+        }
+    }
+}
+#endif

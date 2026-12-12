@@ -11,8 +11,50 @@ public class Lighter : MonoBehaviour
     public GasRoom targetRoom;
     public bool emitNoise = true;
 
+    public bool HasLighter { get; private set; }
+
+    private PlayerHealth playerHealth;
+
+    private PlayerHealth Health
+    {
+        get
+        {
+            if (playerHealth == null)
+                playerHealth = GetComponent<PlayerHealth>();
+
+            return playerHealth;
+        }
+    }
+
+    private bool IsAliveAndEnabled()
+    {
+        PlayerHealth health = Health;
+
+        return isActiveAndEnabled &&
+               health != null &&
+               !health.IsDead &&
+               !health.IsDown;
+    }
+
+    public bool CanAcquire()
+    {
+        return !HasLighter && IsAliveAndEnabled();
+    }
+
+    public bool TryAcquire()
+    {
+        if (!CanAcquire())
+            return false;
+
+        HasLighter = true;
+        return true;
+    }
+
     public bool Use()
     {
+        if (!HasLighter || !IsAliveAndEnabled())
+            return false;
+
         GasRoom room = targetRoom;
 
         if (room == null)
