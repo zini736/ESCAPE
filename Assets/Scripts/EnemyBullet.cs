@@ -62,6 +62,10 @@ public class EnemyBullet : MonoBehaviour
 
         hasHit = true;
 
+        WoodCrate crate = other.GetComponentInParent<WoodCrate>();
+        if (crate != null)
+            crate.TakeDamage(damage);
+
         // ÃüÖÐÖ÷½Ç
         PlayerHealth player =
            other.GetComponentInParent<PlayerHealth>();

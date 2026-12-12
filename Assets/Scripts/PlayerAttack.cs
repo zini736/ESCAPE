@@ -1,4 +1,3 @@
-
 using UnityEngine;
 
 public class PlayerAttack : MonoBehaviour
@@ -17,6 +16,9 @@ public class PlayerAttack : MonoBehaviour
 
     // 敌人所在图层
     public LayerMask enemyLayers;
+
+    // 新增：可破坏物体所在图层
+    public LayerMask destructibleLayers;
 
     private float nextAttackTime;
     private float facingDirection = 1f;
@@ -43,6 +45,7 @@ public class PlayerAttack : MonoBehaviour
 
     void Attack()
     {
+        // 检测敌人
         Collider2D[] hitEnemies =
             Physics2D.OverlapCircleAll(
                 attackPoint.position,
@@ -59,6 +62,23 @@ public class PlayerAttack : MonoBehaviour
             );
         }
 
+        // 新增：检测可破坏物体
+        Collider2D[] hitObjects =
+            Physics2D.OverlapCircleAll(
+                attackPoint.position,
+                attackRange,
+                destructibleLayers
+            );
+
+        foreach (Collider2D obj in hitObjects)
+        {
+            obj.SendMessage(
+                "TakeDamage",
+                attackDamage,
+                SendMessageOptions.DontRequireReceiver
+            );
+        }
+
         Debug.Log("小刀攻击！");
     }
 
@@ -68,6 +88,7 @@ public class PlayerAttack : MonoBehaviour
             return;
 
         Gizmos.color = Color.red;
+
         Gizmos.DrawWireSphere(
             attackPoint.position,
             attackRange

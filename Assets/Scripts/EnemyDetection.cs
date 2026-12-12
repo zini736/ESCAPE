@@ -87,7 +87,9 @@ public class EnemyDetection : MonoBehaviour
             player.position
         );
 
-        if (distance <= detectionRange)
+        if (distance <= detectionRange &&
+            !Physics2D.Raycast(transform.position, player.position - transform.position,
+                distance, LayerMask.GetMask("Destructible")))
         {
             if (!isAlert)
             {
