@@ -16,6 +16,15 @@ public class WoodCrate : MonoBehaviour
     public int fragmentCount = 5;
     public float explosionForce = 3f;
 
+    [Header("Damage Stages")]
+    public Sprite[] stageSprites;
+    public bool isIndestructible = false;
+
+    [Header("Runtime Fragments")]
+    public float fragmentScale = 0.18f;
+    public float fragmentGravityScale = 3f;
+    public float fragmentMass = 0.15f;
+
     [Header("受击效果")]
     public float flashDuration = 0.1f;
     public float shakeDuration = 0.12f;
@@ -30,9 +39,18 @@ public class WoodCrate : MonoBehaviour
     private Coroutine flashCoroutine;
     private Coroutine shakeCoroutine;
 
-    private void Start()
+    public bool IsIndestructible
     {
-        currentHealth = maxHealth;
+        get
+        {
+            return isIndestructible ||
+                GetComponentInParent<Indestructible>() != null;
+        }
+    }
+
+    private void Awake()
+    {
+        currentHealth = Mathf.Max(1, maxHealth);
 
         originalPosition = transform.position;
 
@@ -41,13 +59,22 @@ public class WoodCrate : MonoBehaviour
         if (spriteRenderer != null)
         {
             originalColor = spriteRenderer.color;
-            spriteRenderer.sprite = intactSprite;
+
+            if (intactSprite != null)
+                spriteRenderer.sprite = intactSprite;
+            else if (stageSprites != null &&
+                stageSprites.Length > 0 &&
+                stageSprites[0] != null)
+                spriteRenderer.sprite = stageSprites[0];
         }
     }
 
     public void TakeDamage(int damage)
     {
         if (currentHealth <= 0)
+            return;
+
+        if (damage <= 0 || IsIndestructible)
             return;
 
         currentHealth -= damage;
@@ -80,11 +107,55 @@ public class WoodCrate : MonoBehaviour
         if (spriteRenderer == null)
             return;
 
-        if (currentHealth == 2)
-            spriteRenderer.sprite = damagedSprite;
+        Sprite next = GetStageSprite();
 
-        else if (currentHealth == 1)
-            spriteRenderer.sprite = brokenSprite;
+        if (next != null)
+            spriteRenderer.sprite = next;
+    }
+
+    private Sprite GetStageSprite()
+    {
+        if (currentHealth <= 0)
+            return brokenSprite;
+
+        if (stageSprites != null && stageSprites.Length > 0)
+        {
+            int max = Mathf.Max(1, maxHealth);
+
+            int index = Mathf.FloorToInt(
+                (max - currentHealth) * stageSprites.Length / (float)max
+            );
+            index = Mathf.Clamp(
+                index,
+                0,
+                stageSprites.Length - 1
+            );
+
+            for (int i = index; i >= 0; i--)
+            {
+                if (stageSprites[i] != null)
+                    return stageSprites[i];
+            }
+
+            return intactSprite;
+        }
+
+        int brokenAt = Mathf.Max(
+            1,
+            Mathf.CeilToInt(maxHealth / 3f)
+        );
+        int damagedAt = Mathf.Max(
+            brokenAt,
+            Mathf.CeilToInt(maxHealth * 2f / 3f)
+        );
+
+        if (currentHealth <= brokenAt)
+            return brokenSprite;
+
+        if (currentHealth <= damagedAt)
+            return damagedSprite;
+
+        return intactSprite;
     }
 
     private IEnumerator FlashRed()
@@ -125,6 +196,11 @@ public class WoodCrate : MonoBehaviour
     {
         Debug.Log("木箱被破坏！");
 
+        NoiseSystem.EmitCrateBreak(
+            transform.position,
+            gameObject
+        );
+
         SpawnFragments();
 
         Destroy(gameObject);
@@ -132,34 +208,146 @@ public class WoodCrate : MonoBehaviour
 
     private void SpawnFragments()
     {
-        if (fragmentPrefab == null)
-        {
-            Debug.LogWarning("没有设置木箱碎片预制体！");
+        if (fragmentCount <= 0)
             return;
-        }
+
+        if (fragmentPrefab == null)
+            Debug.LogWarning("没有设置木箱碎片预制体！");
 
         for (int i = 0; i < fragmentCount; i++)
         {
-            Vector2 spawnOffset = Random.insideUnitCircle * 0.2f;
+            Vector2 spawnOffset =
+                Random.insideUnitCircle * 0.2f;
 
-            GameObject fragment = Instantiate(
-                fragmentPrefab,
-                transform.position + (Vector3)spawnOffset,
-                Quaternion.identity
-            );
+            GameObject fragment = null;
+
+            if (fragmentPrefab != null)
+            {
+                fragment = Instantiate(
+                    fragmentPrefab,
+                    transform.position + (Vector3)spawnOffset,
+                    Quaternion.identity
+                );
+            }
+            else
+            {
+                fragment = CreateRuntimeFragment(spawnOffset);
+            }
+
+            if (fragment == null)
+                continue;
+
+            MakePhysical(fragment);
 
             WoodFragmentEffect effect =
                 fragment.GetComponent<WoodFragmentEffect>();
 
-            if (effect != null)
-            {
-                Vector2 force = new Vector2(
-                   Random.Range(-0.35f, 0.35f),
-                   Random.Range(0.5f, 1.0f)
-               ) * explosionForce;
+            if (effect == null)
+                effect = fragment.AddComponent<WoodFragmentEffect>();
 
-                effect.Launch(force);
+            Vector2 force = new Vector2(
+                Random.Range(-0.35f, 0.35f),
+                Random.Range(0.5f, 1.0f)
+            ) * explosionForce;
+
+            effect.Launch(force);
+        }
+    }
+
+    private GameObject CreateRuntimeFragment(Vector2 spawnOffset)
+    {
+        GameObject fragment = new GameObject("CrateFragment");
+        fragment.transform.position =
+            transform.position + (Vector3)spawnOffset;
+        fragment.transform.rotation =
+            Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+        fragment.transform.localScale =
+            Vector3.one * Mathf.Max(0.02f, fragmentScale);
+        fragment.layer = gameObject.layer;
+
+        SpriteRenderer renderer =
+            fragment.AddComponent<SpriteRenderer>();
+
+        if (brokenSprite != null)
+            renderer.sprite = brokenSprite;
+        else if (spriteRenderer != null &&
+            spriteRenderer.sprite != null)
+            renderer.sprite = spriteRenderer.sprite;
+        else
+            renderer.sprite = GetFallbackFragmentSprite();
+
+        renderer.color = spriteRenderer != null
+            ? originalColor
+            : Color.white;
+        renderer.sortingOrder = spriteRenderer != null
+            ? spriteRenderer.sortingOrder
+            : 0;
+
+        return fragment;
+    }
+
+    private void MakePhysical(GameObject fragment)
+    {
+        Rigidbody2D body = fragment.GetComponent<Rigidbody2D>();
+
+        if (body == null)
+            body = fragment.AddComponent<Rigidbody2D>();
+
+        if (fragmentPrefab == null || fragmentPrefab.GetComponent<Rigidbody2D>() == null)
+        {
+            body.bodyType = RigidbodyType2D.Dynamic;
+        body.gravityScale = fragmentGravityScale;
+        body.mass = Mathf.Max(0.01f, fragmentMass);
+        body.collisionDetectionMode =
+            CollisionDetectionMode2D.Continuous;
+        body.interpolation =
+            RigidbodyInterpolation2D.Interpolate;
+            body.simulated = true;
+        }
+
+        Collider2D[] existingColliders =
+            fragment.GetComponentsInChildren<Collider2D>();
+        Collider2D fragmentCollider = null;
+
+        for (int i = 0; i < existingColliders.Length; i++)
+        {
+            if (existingColliders[i] != null &&
+                !existingColliders[i].isTrigger)
+            {
+                fragmentCollider = existingColliders[i];
+                break;
             }
         }
+
+        if (fragmentCollider == null)
+        {
+            BoxCollider2D box =
+                fragment.AddComponent<BoxCollider2D>();
+            SpriteRenderer renderer =
+                fragment.GetComponentInChildren<SpriteRenderer>();
+
+            if (renderer != null && renderer.sprite != null)
+                box.size = renderer.sprite.bounds.size;
+            else
+                box.size = new Vector2(0.2f, 0.2f);
+        }
+    }
+
+    private static Sprite fallbackFragmentSprite;
+
+    private static Sprite GetFallbackFragmentSprite()
+    {
+        if (fallbackFragmentSprite == null)
+        {
+            Texture2D texture = Texture2D.whiteTexture;
+            fallbackFragmentSprite = Sprite.Create(
+                texture,
+                new Rect(0f, 0f, texture.width, texture.height),
+                new Vector2(0.5f, 0.5f),
+                texture.width
+            );
+        }
+
+        return fallbackFragmentSprite;
     }
 }

@@ -9,13 +9,33 @@ public class PlayerController : MonoBehaviour
     // Ã¯‘æ¡¶∂»
     public float jumpForce = 10f;
 
+    [Header("Movement Noise")]
+    public bool enableMovementNoise = true;
+
     private Rigidbody2D rb;
+    private readonly ContactPoint2D[] movementContacts = new ContactPoint2D[16];
+    private PhysicsMaterial2D slideMaterial;
     private float moveInput;
     private bool isGrounded;
+
+    private float nextStepNoiseTime;
+    private bool wasGrounded;
 
     void Start()
     {
         rb = GetComponent<Rigidbody2D>();
+        wasGrounded = true;
+        var body = GetComponent<Collider2D>();
+        if (body != null && body.sharedMaterial == null && rb != null && rb.sharedMaterial == null)
+        {
+            slideMaterial = new PhysicsMaterial2D("Player Slide") { friction = 0f, bounciness = 0f };
+            body.sharedMaterial = slideMaterial;
+        }
+    }
+
+    void OnDestroy()
+    {
+        if (slideMaterial != null) Destroy(slideMaterial);
     }
 
     void Update()
@@ -24,20 +44,64 @@ public class PlayerController : MonoBehaviour
         moveInput = Input.GetAxisRaw("Horizontal");
 
         // Ã¯‘æ
-        if (Input.GetKeyDown(KeyCode.Space) && isGrounded)
+        if (Input.GetKeyDown(KeyCode.Space) && isGrounded && rb != null)
         {
             rb.velocity = new Vector2(rb.velocity.x, jumpForce);
             isGrounded = false;
         }
+
+        if (enableMovementNoise && rb != null)
+        {
+            if (isGrounded && !wasGrounded)
+            {
+                NoiseSystem.EmitLanding(
+                    transform.position,
+                    gameObject
+                );
+            }
+
+            if (isGrounded &&
+                Mathf.Abs(rb.velocity.x) >= NoiseSystem.FootstepSpeedThreshold &&
+                Time.time >= nextStepNoiseTime)
+            {
+                NoiseSystem.EmitFootstep(
+                    transform.position,
+                    gameObject
+                );
+
+                nextStepNoiseTime =
+                    Time.time + NoiseSystem.FootstepInterval;
+            }
+        }
+
+        wasGrounded = isGrounded;
     }
 
     void FixedUpdate()
     {
+        if (rb == null)
+            return;
+
         // ◊Û”““∆∂Ø
         rb.velocity = new Vector2(
-            moveInput * moveSpeed,
+            HorizontalVelocity(),
             rb.velocity.y
         );
+    }
+
+    private float HorizontalVelocity()
+    {
+        float desired = moveInput * moveSpeed;
+        if (desired == 0f) return 0f;
+        // Avoid pushing into vertical surfaces and generating friction against gravity.
+        int count = rb.GetContacts(movementContacts);
+        for (int i = 0; i < count; i++)
+        {
+            Vector2 normal = movementContacts[i].normal;
+            if (Mathf.Abs(normal.x) > 0.9f && normal.x * desired < 0f)
+                return 0f;
+        }
+        return desired;
     }
 
     void OnCollisionStay2D(Collision2D collision)

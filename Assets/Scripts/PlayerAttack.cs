@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class PlayerAttack : MonoBehaviour
@@ -25,6 +26,9 @@ public class PlayerAttack : MonoBehaviour
 
     void Update()
     {
+        if (attackPoint == null)
+            return;
+
         float move = Input.GetAxisRaw("Horizontal");
 
         if (move != 0)
@@ -45,6 +49,9 @@ public class PlayerAttack : MonoBehaviour
 
     void Attack()
     {
+        if (attackPoint == null)
+            return;
+
         // 检测敌人
         Collider2D[] hitEnemies =
             Physics2D.OverlapCircleAll(
@@ -53,30 +60,52 @@ public class PlayerAttack : MonoBehaviour
                 enemyLayers
             );
 
+        HashSet<EnemyHealth> damagedEnemies =
+            new HashSet<EnemyHealth>();
+
         foreach (Collider2D enemy in hitEnemies)
         {
-            enemy.SendMessage(
-                "TakeDamage",
-                attackDamage,
-                SendMessageOptions.DontRequireReceiver
-            );
+            EnemyHealth enemyHealth =
+                enemy.GetComponentInParent<EnemyHealth>();
+
+            if (enemyHealth != null)
+                damagedEnemies.Add(enemyHealth);
+        }
+
+        foreach (EnemyHealth enemyHealth in damagedEnemies)
+        {
+            if (!DamageRules.IsIndestructible(enemyHealth.gameObject))
+                enemyHealth.TakeDamage(attackDamage);
         }
 
         // 新增：检测可破坏物体
+        int destructibleMask = destructibleLayers.value != 0
+            ? destructibleLayers.value
+            : Physics2D.AllLayers;
+
         Collider2D[] hitObjects =
             Physics2D.OverlapCircleAll(
                 attackPoint.position,
                 attackRange,
-                destructibleLayers
+                destructibleMask
             );
+
+        HashSet<WoodCrate> damagedCrates =
+            new HashSet<WoodCrate>();
 
         foreach (Collider2D obj in hitObjects)
         {
-            obj.SendMessage(
-                "TakeDamage",
-                attackDamage,
-                SendMessageOptions.DontRequireReceiver
-            );
+            WoodCrate crate =
+                obj.GetComponentInParent<WoodCrate>();
+
+            if (crate != null)
+                damagedCrates.Add(crate);
+        }
+
+        foreach (WoodCrate crate in damagedCrates)
+        {
+            if (!DamageRules.IsIndestructible(crate.gameObject))
+                crate.TakeDamage(attackDamage);
         }
 
         Debug.Log("小刀攻击！");

@@ -54,10 +54,8 @@ public class PlayerHealth : MonoBehaviour
 
         if (rb != null)
         {
-            rb.velocity = Vector2.zero;
+            rb.velocity = new Vector2(0f, rb.velocity.y);
             rb.angularVelocity = 0f;
-            rb.bodyType = RigidbodyType2D.Kinematic;
-            rb.constraints = RigidbodyConstraints2D.None;
         }
 
         StartCoroutine(FallAnimation());
@@ -110,9 +108,8 @@ public class PlayerHealth : MonoBehaviour
 
         if (rb != null)
         {
-            rb.velocity = Vector2.zero;
+            rb.velocity = new Vector2(0f, rb.velocity.y);
             rb.angularVelocity = 0f;
-            rb.bodyType = RigidbodyType2D.Kinematic;
         }
 
         Debug.Log("Ö÷½ÇËÀÍö£¡ÓÎÏ·½áÊø£¡");

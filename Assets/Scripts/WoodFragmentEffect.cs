@@ -12,6 +12,9 @@ public class WoodFragmentEffect : MonoBehaviour
     public void Launch(Vector2 force)
     {
         if (rb == null)
+            rb = GetComponent<Rigidbody2D>();
+
+        if (rb == null)
             return;
 
         rb.AddForce(force, ForceMode2D.Impulse);

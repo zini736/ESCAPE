@@ -56,21 +56,25 @@ public class EnemyBullet : MonoBehaviour
             return;
 
         // 忽略其他敌人和触发器
-        if (other.GetComponentInParent<EnemyHealth>() != null ||
-            other.isTrigger)
+        if (other.GetComponentInParent<EnemyHealth>() != null)
+            return;
+
+        WoodCrate crate = other.GetComponentInParent<WoodCrate>();
+        PlayerHealth player = other.GetComponentInParent<PlayerHealth>();
+
+        if (other.isTrigger && crate == null && player == null)
             return;
 
         hasHit = true;
 
-        WoodCrate crate = other.GetComponentInParent<WoodCrate>();
-        if (crate != null)
+        if (crate != null &&
+            !DamageRules.IsIndestructible(crate.gameObject))
+        {
             crate.TakeDamage(damage);
+        }
 
         // 命中主角
-        PlayerHealth player =
-           other.GetComponentInParent<PlayerHealth>();
-
-        if (player != null)
+        if (player != null && damage > 0 && !DamageRules.IsIndestructible(player))
         {
             player.TakeDamage(damage);
 

@@ -22,11 +22,32 @@ public class EnemyDetection : MonoBehaviour
     public float carrySpeed = 1.5f;
     public float carryDuration = 3f;
 
+    [Header("Line Of Sight")]
+    public LayerMask lineOfSightMask;
+    public bool ignoreTriggersForLineOfSight = true;
+
+    [Header("Noise Investigation")]
+    public bool hearNoise = true;
+    public float hearingRadiusMultiplier = 1f;
+    public float investigateSpeed = 2.5f;
+    public float investigateWait = 1.2f;
+    public float investigateTimeout = 4f;
+
+    [Header("Lost Sight")]
+    public bool investigateLastSeenPosition = true;
+
     private EnemyPatrol patrol;
     private Rigidbody2D rb;
     private PlayerHealth playerHealth;
 
     private bool isAlert;
+    [Header("Crate Attack")]
+    [Min(0.05f)] public float crateAttackInterval = 0.65f;
+    [Min(0f)] public float crateAttackReach = 0.35f;
+    private float nextCrateHit;
+    private Collider2D enemyBody;
+    private Collider2D playerBody;
+    private readonly ContactPoint2D[] floorContacts = new ContactPoint2D[16];
     private bool captureStarted;
     private bool captureComplete;
     private bool isCarrying;
@@ -36,12 +57,36 @@ public class EnemyDetection : MonoBehaviour
 
     private Vector3 carryOffset;
 
+    private Vector3 lastSeenPosition;
+    private bool hasLastSeenPosition;
+    private bool noiseSubscribed;
+
+    private void OnEnable()
+    {
+        if (noiseSubscribed)
+            return;
+
+        NoiseSystem.NoiseEmitted += HandleNoise;
+        noiseSubscribed = true;
+    }
+
+    private void OnDisable()
+    {
+        if (!noiseSubscribed)
+            return;
+
+        NoiseSystem.NoiseEmitted -= HandleNoise;
+        noiseSubscribed = false;
+    }
+
     void Start()
     {
         if (capturedPanel != null)
         {
             capturedPanel.SetActive(false);
         }
+        enemyBody = GetComponent<Collider2D>();
+        if (player != null) playerBody = player.GetComponent<Collider2D>();
         patrol = GetComponent<EnemyPatrol>();
         rb = GetComponent<Rigidbody2D>();
 
@@ -75,28 +120,46 @@ public class EnemyDetection : MonoBehaviour
         }
 
         // 主角倒地，开始抓捕
-        if (playerHealth.IsDown)
+        if (isCarrying || captureComplete)
         {
             HandleCapture();
             return;
         }
 
-        // 主角正常时进行侦测
+        if (playerHealth.IsDown)
+        {
+            HandleDownedPlayer();
+            return;
+        }
+
+        if (captureStarted)
+        {
+            captureStarted = false;
+            if (patrol != null) patrol.enabled = true;
+        }
+
         float distance = Vector2.Distance(
             transform.position,
             player.position
         );
 
-        if (distance <= detectionRange &&
-            !Physics2D.Raycast(transform.position, player.position - transform.position,
-                distance, LayerMask.GetMask("Destructible")))
+        bool canSeePlayer = distance <= detectionRange &&
+            HasLineOfSightToPlayer();
+
+        if (canSeePlayer)
         {
+            lastSeenPosition = player.position;
+            hasLastSeenPosition = true;
+
             if (!isAlert)
             {
                 isAlert = true;
 
                 if (patrol != null)
+                {
+                    patrol.CancelInvestigation();
                     patrol.enabled = false;
+                }
 
                 nextFireTime = Time.time + aimTime;
 
@@ -119,15 +182,97 @@ public class EnemyDetection : MonoBehaviour
             isAlert = false;
 
             if (patrol != null)
+            {
                 patrol.enabled = true;
 
-            Debug.Log("敌人丢失目标，恢复巡逻！");
+                if (investigateLastSeenPosition &&
+                    hasLastSeenPosition)
+                {
+                    patrol.BeginSearch(lastSeenPosition);
+                }
+            }
+
+            
         }
     }
 
     // 抓捕与押送
+    private void HandleDownedPlayer()
+    {
+        bool nearby = Vector2.Distance(transform.position, player.position) <= detectionRange;
+        bool visible = nearby && HasLineOfSightToPlayer();
+        if (nearby && enemyBody != null && playerBody != null)
+        {
+            Bounds a = enemyBody.bounds;
+            Bounds b = playerBody.bounds;
+            // A crate can hide the player's center while the upper body is visible.
+            Vector2 eyes = new Vector2(a.center.x, a.max.y - 0.05f);
+            Vector2 top = new Vector2(b.center.x, b.max.y - 0.05f);
+            if (visible || HasLineOfSight(eyes, top))
+            {
+                int count = playerBody.GetContacts(floorContacts);
+                bool grounded = false;
+                for (int i = 0; i < count; i++)
+                {
+                    var contact = floorContacts[i];
+                    if (contact.normal.y <= 0.5f) continue;
+                    grounded = true;
+                    var support = contact.collider == playerBody ? contact.otherCollider : contact.collider;
+                    if (b.min.y > a.min.y + 0.35f && TryBreakSupport(support)) return;
+                }
+
+                if (!grounded || Mathf.Abs(b.min.y - a.min.y) > 0.35f || !visible)
+                {
+                    StopEnemy();
+                    return;
+                }
+            }
+        }
+
+        if (visible)
+        {
+            HandleCapture();
+            return;
+        }
+
+        // Keep a started capture latched across brief occlusion.
+        isAlert = false;
+        if (patrol != null) patrol.enabled = true;
+    }
+
+    private bool TryBreakSupport(Collider2D support)
+    {
+        if (support == null) return false;
+        var crate = support.GetComponentInParent<WoodCrate>();
+        if (crate == null || DamageRules.IsIndestructible(crate)) return false;
+
+        Vector2 origin = enemyBody.bounds.center;
+        Vector2 edge = support.ClosestPoint(origin);
+        Vector2 ray = edge - origin;
+        foreach (var hit in Physics2D.RaycastAll(origin, ray.normalized, ray.magnitude + 0.04f))
+        {
+            if (hit.collider.isTrigger || hit.transform == transform ||
+                hit.transform.IsChildOf(transform)) continue;
+            if (hit.collider.GetComponentInParent<WoodCrate>() != crate) return false;
+            break;
+        }
+
+        StopEnemy();
+        if (enemyBody.Distance(support).distance > crateAttackReach)
+        {
+            rb.velocity = new Vector2(Mathf.Sign(ray.x) * captureSpeed, rb.velocity.y);
+        }
+        else if (Time.time >= nextCrateHit)
+        {
+            nextCrateHit = Time.time + Mathf.Max(0.05f, crateAttackInterval);
+            crate.TakeDamage(1);
+        }
+        return true;
+    }
+
     void HandleCapture()
     {
+        if (patrol != null) patrol.enabled = false;
         // 第一次进入抓捕状态
         if (!captureStarted)
         {
@@ -147,6 +292,13 @@ public class EnemyDetection : MonoBehaviour
             }
 
             Debug.Log("主角倒地，敌人开始抓捕！");
+        }
+
+        if (!isCarrying && !captureComplete &&
+            !HasLineOfSightToPlayer())
+        {
+            rb.velocity = new Vector2(0f, rb.velocity.y);
+            return;
         }
 
         // 已经抓住主角，开始押送
@@ -221,6 +373,123 @@ public class EnemyDetection : MonoBehaviour
         );
     }
 
+    private void HandleNoise(NoiseEvent noise)
+    {
+        if (!hearNoise || player == null ||
+            playerHealth == null || rb == null)
+        {
+            return;
+        }
+
+        if (playerHealth.IsDead)
+            return;
+
+        if (isAlert || captureStarted || isCarrying)
+            return;
+
+        if (noise.radius <= 0f || noise.strength <= 0f)
+            return;
+
+        if (noise.source != null &&
+            (noise.source.transform == transform ||
+             noise.source.transform.IsChildOf(transform)))
+        {
+            return;
+        }
+
+        float hearingRadius = noise.radius *
+            Mathf.Max(0f, hearingRadiusMultiplier) * Mathf.Sqrt(noise.strength);
+
+        float distance = Vector2.Distance(
+            transform.position,
+            noise.position
+        );
+
+        if (distance > hearingRadius)
+            return;
+
+        if (patrol == null)
+            patrol = GetComponent<EnemyPatrol>();
+
+        if (patrol == null)
+            return;
+
+        if (patrol.IsSearching) return;
+
+        patrol.enabled = true;
+        patrol.Investigate(
+            noise.position,
+            investigateSpeed,
+            investigateWait,
+            investigateTimeout
+        );
+    }
+
+    public bool HasLineOfSightToPlayer()
+    {
+        if (player == null)
+            return false;
+
+        return HasLineOfSight(
+            transform.position,
+            player.position
+        );
+    }
+
+    public bool HasLineOfSight(Vector2 from, Vector2 to)
+    {
+        Vector2 delta = to - from;
+        float distance = delta.magnitude;
+
+        if (distance <= 0.001f)
+            return true;
+
+        int mask = lineOfSightMask.value != 0
+            ? lineOfSightMask.value
+            : Physics2D.AllLayers;
+
+        RaycastHit2D[] hits = Physics2D.RaycastAll(
+            from,
+            delta / distance,
+            distance,
+            mask
+        );
+
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider2D hit = hits[i].collider;
+
+            if (hit == null)
+                continue;
+
+            if (ignoreTriggersForLineOfSight && hit.isTrigger)
+                continue;
+
+            if (hit.transform == transform ||
+                hit.transform.IsChildOf(transform))
+            {
+                continue;
+            }
+
+            if (player != null &&
+                (hit.transform == player ||
+                 hit.transform.IsChildOf(player)))
+            {
+                continue;
+            }
+
+            if (hit.GetComponentInParent<EnemyHealth>() != null)
+                continue;
+
+            if (hit.GetComponentInParent<WoodFragmentEffect>() != null)
+                continue;
+
+            return false;
+        }
+
+        return true;
+    }
+
     // 停止敌人
     void StopEnemy()
     {
@@ -239,9 +508,10 @@ public class EnemyDetection : MonoBehaviour
         if (bulletPrefab == null || firePoint == null)
             return;
 
-        Vector2 direction =
-            ((Vector2)player.position -
-            (Vector2)firePoint.position).normalized;
+        if (!HasLineOfSightToPlayer())
+            return;
+
+
 
         float facing =
             player.position.x >= transform.position.x
@@ -253,6 +523,7 @@ public class EnemyDetection : MonoBehaviour
             firePoint.localPosition.z
         );
 
+        Vector2 direction = (player.position - firePoint.position).normalized;
         GameObject bullet = Instantiate(
             bulletPrefab,
             firePoint.position,
