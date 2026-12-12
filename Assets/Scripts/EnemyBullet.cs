@@ -63,16 +63,12 @@ public class EnemyBullet : MonoBehaviour
         hasHit = true;
 
         // 命中主角
-        PlayerController player =
-            other.GetComponentInParent<PlayerController>();
+        PlayerHealth player =
+           other.GetComponentInParent<PlayerHealth>();
 
         if (player != null)
         {
-            player.SendMessage(
-                "TakeDamage",
-                damage,
-                SendMessageOptions.DontRequireReceiver
-            );
+            player.TakeDamage(damage);
 
             Debug.Log("主角被子弹击中！");
         }
